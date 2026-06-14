@@ -11,8 +11,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
-def _get_int_env(name: str, default: int) -> int:
-    """Read a positive integer from the environment."""
+def _get_int_env(name: str, default: int, minimum: int = 1) -> int:
+    """Read an integer from the environment."""
     raw_value = os.getenv(name)
     if raw_value is None:
         return default
@@ -22,8 +22,11 @@ def _get_int_env(name: str, default: int) -> int:
     except ValueError as exc:
         raise ValueError(f"{name} must be an integer.") from exc
 
-    if value <= 0:
-        raise ValueError(f"{name} must be greater than zero.")
+    if value < minimum:
+        if minimum == 0:
+            raise ValueError(f"{name} must be zero or greater.")
+
+        raise ValueError(f"{name} must be at least {minimum}.")
 
     return value
 
@@ -44,7 +47,7 @@ class Settings:
 settings = Settings(
     openai_api_key=os.getenv("OPENAI_API_KEY"),
     chunk_size=_get_int_env("CHUNK_SIZE", 1000),
-    chunk_overlap=_get_int_env("CHUNK_OVERLAP", 200),
+    chunk_overlap=_get_int_env("CHUNK_OVERLAP", 200, minimum=0),
     embedding_model=os.getenv("EMBEDDING_MODEL", "text-embedding-3-small"),
     llm_model=os.getenv("LLM_MODEL", "gpt-4o-mini"),
     chroma_persist_directory=os.getenv("CHROMA_PERSIST_DIRECTORY", "./chroma_db"),
