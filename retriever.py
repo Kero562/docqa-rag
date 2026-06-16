@@ -40,6 +40,7 @@ QA_PROMPT = ChatPromptTemplate.from_messages(
 
 
 def _build_embeddings() -> OpenAIEmbeddings:
+    """Create the embedding client."""
     return OpenAIEmbeddings(
         model=EMBEDDING_MODEL,
         api_key=require_openai_api_key(),
@@ -47,6 +48,7 @@ def _build_embeddings() -> OpenAIEmbeddings:
 
 
 def _build_llm() -> ChatOpenAI:
+    """Create the chat model client."""
     return ChatOpenAI(
         model=LLM_MODEL,
         temperature=0,
@@ -55,6 +57,7 @@ def _build_llm() -> ChatOpenAI:
 
 
 def _non_empty_chunks(chunks: Sequence[Document]) -> list[Document]:
+    """Return chunks that contain searchable text."""
     filtered = [chunk for chunk in chunks if chunk.page_content.strip()]
 
     if not filtered:
@@ -64,6 +67,7 @@ def _non_empty_chunks(chunks: Sequence[Document]) -> list[Document]:
 
 
 def _source_label(document: Document) -> str:
+    """Return a readable source label for citations."""
     metadata = document.metadata
     file_name = metadata.get("file_name") or metadata.get("source") or "document"
     page_number = metadata.get("page_number")
@@ -78,6 +82,7 @@ def _source_label(document: Document) -> str:
 
 
 def _format_context(documents: Sequence[Document]) -> str:
+    """Format retrieved documents for the answer prompt."""
     return "\n\n".join(
         f"[Source {index}: {_source_label(document)}]\n{document.page_content.strip()}"
         for index, document in enumerate(documents, start=1)
@@ -95,12 +100,20 @@ def create_vector_store(
 
     documents = _non_empty_chunks(chunks)
 
-    return Chroma.from_documents(
-        documents=list(documents),
-        embedding=_build_embeddings(),
-        collection_name=collection_name,
-        persist_directory=persist_directory,
-    )
+    try:
+        return Chroma.from_documents(
+            documents=list(documents),
+            embedding=_build_embeddings(),
+            collection_name=collection_name,
+            persist_directory=persist_directory,
+        )
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(
+            "Unable to create the vector index. Check your API key, network connection, "
+            "and document content."
+        ) from exc
 
 
 def get_retriever(vector_store: Chroma, k: int = 4) -> VectorStoreRetriever:
@@ -121,7 +134,13 @@ def query_documents(
     if not cleaned_question:
         raise ValueError("question cannot be empty.")
 
-    source_documents = list(retriever.invoke(cleaned_question))
+    if retriever is None:
+        raise ValueError("Process documents before asking questions.")
+
+    try:
+        source_documents = list(retriever.invoke(cleaned_question))
+    except Exception as exc:
+        raise RuntimeError("Unable to search the indexed documents.") from exc
 
     if not source_documents:
         return "I don't have enough information.", []
@@ -132,7 +151,14 @@ def query_documents(
             "context": _format_context(source_documents),
         }
     )
-    response = _build_llm().invoke(prompt_value)
+    try:
+        response = _build_llm().invoke(prompt_value)
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(
+            "Unable to generate an answer. Check your API key and network connection."
+        ) from exc
 
     return str(response.content).strip(), source_documents
 

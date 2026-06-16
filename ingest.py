@@ -7,7 +7,6 @@ import tempfile
 from pathlib import Path
 from typing import Iterable, Protocol
 
-from langchain_community.document_loaders import PyPDFLoader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
@@ -25,6 +24,7 @@ class UploadedFile(Protocol):
 
 
 def _validate_pdf_path(file_path: str | Path) -> Path:
+    """Return a validated PDF path."""
     path = Path(file_path).expanduser()
 
     if not path.exists():
@@ -40,6 +40,7 @@ def _validate_pdf_path(file_path: str | Path) -> Path:
 
 
 def _metadata_for_source(metadata: dict, source_name: str) -> dict:
+    """Normalize source metadata used by citations."""
     normalized = dict(metadata)
     page = normalized.get("page")
 
@@ -53,6 +54,7 @@ def _metadata_for_source(metadata: dict, source_name: str) -> dict:
 
 
 def _apply_source_metadata(documents: Iterable[Document], source_name: str) -> list[Document]:
+    """Attach consistent source metadata to loaded pages."""
     return [
         Document(
             page_content=document.page_content,
@@ -63,13 +65,27 @@ def _apply_source_metadata(documents: Iterable[Document], source_name: str) -> l
 
 
 def _load_pdf_pages(path: Path, source_name: str) -> list[Document]:
+    """Load readable pages from a PDF path."""
     try:
+        from langchain_community.document_loaders import PyPDFLoader
+
         documents = PyPDFLoader(str(path)).load()
+    except ImportError as exc:
+        raise RuntimeError(
+            "PDF loading dependencies are not installed. Run pip install -r requirements.txt."
+        ) from exc
     except Exception as exc:
-        raise ValueError(f"Unable to read PDF file: {source_name}") from exc
+        raise ValueError(
+            f"Unable to read {source_name}. The file may be encrypted, corrupted, or unsupported."
+        ) from exc
 
     if not documents:
         raise ValueError(f"No readable pages found in PDF file: {source_name}")
+
+    if not any(document.page_content.strip() for document in documents):
+        raise ValueError(
+            f"No extractable text found in {source_name}. Scanned PDFs may need OCR first."
+        )
 
     return _apply_source_metadata(documents, source_name)
 
@@ -132,6 +148,7 @@ def chunk_documents(
 
 
 def _preview_text(text: str, max_length: int = 500) -> str:
+    """Return a compact preview of extracted text."""
     collapsed = " ".join(text.split())
 
     if len(collapsed) <= max_length:
